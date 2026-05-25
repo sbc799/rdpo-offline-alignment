@@ -1,0 +1,20 @@
+\begin{tabular}{ll}
+\toprule
+Item & Setting \\
+\midrule
+Base checkpoint & Qwen2.5-1.5B-Instruct \\
+Policy tuning & LoRA adapters; rank 8, alpha 16 \\
+LoRA modules & q, k, v, o, gate, up, down projections \\
+Training data & UltraFeedback Binarized train\_prefs \\
+Train / eval pairs & 61,966 / 2,000 \\
+Sequence limits & max length 1024; max prompt length 256 \\
+Precision & bfloat16 \\
+Epochs & 1 \\
+Batching & per-device batch 4; gradient accumulation 32 \\
+Preference eval & Average log-probability chosen-vs-rejected ranking \\
+RewardBench & filtered split; 2,985 pairs; avg-logprob scoring \\
+IFEval & lm-eval IFEval; greedy generation; 541 prompts \\
+Reward probe & final-layer response mean pooling + 2-layer MLP head \\
+Probe head & hidden size 512; dropout 0.1; GELU activation \\
+\bottomrule
+\end{tabular}

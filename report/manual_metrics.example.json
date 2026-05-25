@@ -1,0 +1,11 @@
+{
+  "sft": {
+    "ultrafeedback": {
+      "preference_accuracy": 0.6015,
+      "margin": 0.2262,
+      "chosen_reward": -1.3399,
+      "rejected_reward": -1.5667,
+      "loss": 1.2869
+    }
+  }
+}

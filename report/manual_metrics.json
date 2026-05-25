@@ -1,0 +1,13 @@
+{
+  "sft": {
+    "ultrafeedback": {
+      "preference_accuracy": 0.6015,
+      "margin": 0.2261875,
+      "chosen_reward": -1.3399375,
+      "rejected_reward": -1.56665625,
+      "chosen_length": 271.43,
+      "rejected_length": 205.9015,
+      "loss": 1.07704296875
+    }
+  }
+}

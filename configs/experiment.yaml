@@ -1,0 +1,93 @@
+project:
+  seed: 42
+
+model:
+  name: /root/autodl-tmp/models/Qwen2.5-1.5B-Instruct
+  revision:
+
+preference_data:
+  name: HuggingFaceH4/ultrafeedback_binarized
+  revision: 6210cd48877df7ce7806dbfc71b70e9e41d7eff6
+  train_split: train_prefs
+  eval_split: test_prefs
+  train_file: default/train_prefs/0000.parquet
+  eval_file: default/test_prefs/0000.parquet
+
+rewardbench:
+  name: allenai/reward-bench
+  split: filtered
+
+paths:
+  output_dir: outputs
+  result_dir: results
+
+training:
+  bf16: true
+  load_in_4bit: false
+  gradient_checkpointing: false
+  max_length: 1024
+  max_prompt_length: 256
+  num_train_epochs: 1
+  per_device_train_batch_size: 4
+  per_device_eval_batch_size: 8
+  gradient_accumulation_steps: 32
+  learning_rate: 1.0e-5
+  warmup_ratio: 0.1
+  lr_scheduler_type: cosine
+  optim: adamw_torch
+  logging_steps: 10
+  eval_steps: 250
+  save_steps: 250
+  save_total_limit: 2
+  eval_pref_batches: 250
+
+lora:
+  r: 8
+  alpha: 16
+  dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+reward_probe_head:
+  type: mlp
+  hidden_size: 512
+  dropout: 0.1
+  activation: gelu
+
+loss:
+  dpo_beta: 0.01
+  simpo_beta: 2.5
+  simpo_gamma_beta_ratio: 0.1
+  rdpo_lambda: 3.0
+  rdpo_reward_temperature: 0.2
+  rdpo_policy_temperature: 0.3
+  reward_probe_learning_rate: 1.0e-4
+
+lm_eval:
+  batch_size: auto
+  apply_chat_template: true
+  tasks:
+    - name: ifeval
+      fewshot: 0
+    - name: mmlu
+      fewshot: 5
+    - name: gsm8k
+      fewshot: 5
+    - name: arc_challenge
+      fewshot: 25
+    - name: hellaswag
+      fewshot: 10
+    - name: truthfulqa_mc2
+      fewshot: 0
+
+rewardbench_eval:
+  batch_size: 4
+  max_length: 1024
+  max_prompt_length: 512
+  score_mode: avg_logprob

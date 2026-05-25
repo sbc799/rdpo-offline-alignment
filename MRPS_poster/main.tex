@@ -1,0 +1,409 @@
+% Unofficial Umich Poster template.
+% A fork of the MSU template https://www.overleaf.com/latex/templates/an-unofficial-poster-template-for-michigan-state-university/wnymbgpxnnwd
+% which is a fork of https://www.overleaf.com/latex/templates/an-unofficial-poster-template-for-new-york-university/krgqtqmzdqhg
+% which is a fork of https://github.com/anishathalye/gemini
+% also refer to https://github.com/k4rtik/uchicago-poster
+
+\documentclass[final]{beamer}
+
+% ====================
+% Packages
+% ====================
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{luainputenc}
+\usepackage{lmodern}
+\usepackage[size=custom, width=101.6, height=63.2, scale=0.7]{beamerposter}
+
+\usetheme{gemini}
+\usecolortheme{msu}
+\usepackage{graphicx, multicol, multirow, bm}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.14}
+\usepackage{anyfontsize}
+\usepackage{svg}
+\usepackage{subfigure}
+\usepackage{threeparttable}
+
+% ====================
+% Unified colored block environments
+% ====================
+
+\newenvironment{blueblock}[1]{%
+  \setbeamercolor{block title}{bg=blue!10, fg=black}%
+  \setbeamercolor{block body}{bg=blue!10, fg=black}%
+  \begin{block}{#1}%
+}{\end{block}}
+
+\newenvironment{orangeblock}[1]{%
+  \setbeamercolor{block title}{bg=orange!10, fg=black}%
+  \setbeamercolor{block body}{bg=orange!10, fg=black}%
+  \begin{block}{#1}%
+}{\end{block}}
+
+\newenvironment{redblock}[1]{%
+  \setbeamercolor{block title}{bg=red!10, fg=black}%
+  \setbeamercolor{block body}{bg=red!10, fg=black}%
+  \begin{block}{#1}%
+}{\end{block}}
+
+% ====================
+% Lengths
+% ====================
+
+% If you have N columns, choose \sepwidth and \colwidth such that
+% (N+1)*\sepwidth + N*\colwidth = \paperwidth
+\newlength{\sepwidth}
+\newlength{\colwidth}
+\setlength{\sepwidth}{0.01\paperwidth}
+\setlength{\colwidth}{0.23\paperwidth}
+
+\newcommand{\separatorcolumn}{\begin{column}{\sepwidth}\end{column}}
+\newcommand{\method}{RDPO}
+\newcommand{\tighttable}[1]{%
+  \begingroup
+  \renewcommand{\arraystretch}{1.08}%
+  \resizebox{\linewidth}{!}{\input{#1}}%
+  \endgroup
+}
+\newcommand{\metriccard}[3]{%
+  \begin{minipage}[t]{0.31\linewidth}
+  \centering
+  {\large\bfseries #1}\\[-0.1em]
+  {\small #2}\\[-0.15em]
+  {\footnotesize #3}
+  \end{minipage}
+}
+
+% ====================
+% Title
+% ====================
+
+\title{Reward-Distilled Preference Optimization for Offline Alignment of Small Language Models}
+
+\author{
+  Fangzhou Cao, Soham Das, Yang Chen
+}
+
+\institute{
+  Department of Statistics, University of Michigan\\
+  \texttt{caofzh@umich.edu}, \texttt{sohamdas@umich.edu}, \texttt{ychenang@umich.edu}
+}
+
+% ====================
+% Footer (optional)
+% ====================
+
+% \footercontent{
+%   \href{https://github.com}{MSSISS 2025 Poster Session} \hfill
+% March 27, 2025 \hfill
+%   \href{mailto:gapatron@umich.edu}{sohamdas@umich.edu}}
+% (can be left out to remove footer)
+
+% ====================
+% Logo (optional)
+% ====================
+
+% use this to include logos on the left and/or right side of the header:
+% Left: institution
+\logoright{\includegraphics[height=5cm]{logos/blockM.png}}
+% Right: funding agencies and other affilations
+%\logoright{\includegraphics[height=7cm]{logos/NSF.eps}}
+
+% ====================
+% Body
+% ====================
+
+\begin{document}
+
+\begin{frame}[t]
+\begin{columns}[t]
+
+\separatorcolumn
+
+\begin{column}{\colwidth}
+
+\begin{alertblock}{Core Message}
+The project is not just about one new loss.
+It shows a \textbf{teacher--policy transfer bottleneck} in small-model offline alignment:
+
+\vspace{0.4em}
+\begin{center}
+\metriccard{0.727}{Probe acc.}{fixed-response scorer}
+\hfill
+\metriccard{0.694}{RDPO acc.}{policy likelihood}
+\hfill
+\metriccard{0.580}{Corr.}{partial transfer}
+\end{center}
+
+\vspace{0.4em}
+\textbf{Takeaway:} hidden states contain useful preference signal, but converting it into a generative policy is difficult.
+\end{alertblock}
+
+\begin{block}{Motivation}
+Offline preference optimization usually trains a policy to assign higher likelihood to a preferred response than to a rejected response.
+For small language models, this direct likelihood objective can miss preference information already present in the model's hidden states.
+
+\vspace{0.5em}
+\textbf{Observed gap.}
+A lightweight reward probe can rank fixed chosen/rejected responses better than the policy likelihood metric:
+\[
+\text{Base/SFT policy: }0.602
+\qquad
+\text{Reward probe: }0.727 .
+\]
+
+\vspace{0.5em}
+\textbf{Research question.}
+Can the reward-probe signal be transferred into the generative policy's likelihood margin?
+\end{block}
+
+\begin{block}{Problem Setup}
+We use fixed pairwise preference data:
+\[
+\mathcal{D}=\{(x_i,y_i^+,y_i^-)\}_{i=1}^N ,
+\]
+where $x$ is a prompt, $y^+$ is the preferred response, and $y^-$ is the rejected response.
+
+\vspace{0.5em}
+\textbf{Policy margin}
+\[
+m_\theta
+=
+\frac{1}{|y^+|}\log\pi_\theta(y^+\mid x)
+-
+\frac{1}{|y^-|}\log\pi_\theta(y^-\mid x).
+\]
+
+\textbf{Reward-probe margin}
+\[
+m_\phi
+=
+r_\phi(x,y^+)-r_\phi(x,y^-).
+\]
+
+\vspace{0.5em}
+UltraFeedback preference accuracy asks whether $m_\theta>0$ on held-out pairs.
+\end{block}
+
+\begin{alertblock}{Why Not Use the Probe Directly?}
+The reward probe is a \textbf{reranker}: it scores two completed responses.
+The policy metric asks whether a \textbf{generative model} assigns higher likelihood to the preferred response.
+
+\vspace{0.5em}
+Reporting only probe accuracy would evaluate a scorer, not an aligned language-model policy.
+\method{} instead tries to transfer the probe margin into the policy margin.
+\end{alertblock}
+
+\begin{block}{Evaluation Logic}
+\begin{center}
+\begin{tikzpicture}[
+  node distance=0.55cm,
+  box/.style={draw, rounded corners, align=center, fill=blue!7, inner sep=4pt, text width=0.88\linewidth},
+  arrow/.style={->, thick}
+]
+\node[box] (rep) {Frozen Qwen hidden states contain preference information};
+\node[box, below=of rep] (probe) {Reward probe extracts a stronger pairwise signal};
+\node[box, below=of probe] (distill) {\method{} distills probe margin into policy margin};
+\node[box, below=of distill] (eval) {Evaluate: UltraFeedback, RewardBench, IFEval};
+\draw[arrow] (rep) -- (probe);
+\draw[arrow] (probe) -- (distill);
+\draw[arrow] (distill) -- (eval);
+\end{tikzpicture}
+\end{center}
+
+\vspace{0.2em}
+Each benchmark plays a different role:
+\begin{itemize}
+  \item \textbf{UltraFeedback:} in-domain pairwise fitting.
+  \item \textbf{RewardBench:} out-of-domain response-quality ranking.
+  \item \textbf{IFEval:} instruction-format reliability under generation.
+\end{itemize}
+
+\vspace{0.1em}
+The poster therefore emphasizes \textbf{transfer}, \textbf{generalization}, and \textbf{trade-offs}, not only one accuracy number.
+\end{block}
+
+\end{column}
+
+\separatorcolumn
+
+\begin{column}{\colwidth}
+
+\begin{block}{Objective Lineage: DPO $\rightarrow$ SimPO $\rightarrow$ \method{}}
+\textbf{DPO} compares policy and reference log-ratio margins:
+\[
+\mathcal{L}_{\mathrm{DPO}}
+=
+-\log\sigma\!\left(
+\beta[
+(\log\pi_\theta^+-\log\pi_\theta^-)
+-
+(\log\pi_{\mathrm{ref}}^+-\log\pi_{\mathrm{ref}}^-)
+]\right).
+\]
+
+\vspace{0.25em}
+\textbf{SimPO} removes the reference model and uses a length-normalized margin:
+\[
+\mathcal{L}_{\mathrm{SimPO}}
+=
+-\log\sigma\!\left(\beta(m_\theta-\gamma)\right).
+\]
+
+\vspace{0.25em}
+\textbf{\method{}} keeps the SimPO-style policy margin but adds a soft teacher target:
+\[
+\sigma(m_\theta/\tau_\pi)
+\;\approx\;
+\sigma(m_\phi/\tau_r).
+\]
+
+\vspace{0.25em}
+\textbf{Interpretation.}
+DPO regularizes against a reference policy; SimPO optimizes a clean policy margin; \method{} asks that margin to carry preference confidence extracted from frozen hidden states.
+\end{block}
+
+\begin{block}{\method{} Method}
+\method{} is a two-stage offline preference optimization method.
+
+\begin{enumerate}
+  \item Train a frozen-backbone reward probe with pairwise logistic loss:
+  \[
+  \mathcal{L}_{\mathrm{probe}}
+  =
+  -\log\sigma(r_\phi(x,y^+)-r_\phi(x,y^-)).
+  \]
+  \item Freeze the probe and distill its margin into the policy likelihood ratio.
+\end{enumerate}
+
+\vspace{0.35em}
+The policy objective combines a SimPO-style preference term with a reward-margin distillation term:
+\[
+\mathcal{L}_{\method{}}
+=
+\mathcal{L}_{\mathrm{pref}}
++
+\lambda \mathcal{L}_{\mathrm{distill}},
+\quad
+\mathcal{L}_{\mathrm{pref}}
+=
+-\log\sigma(\beta(m_\theta-\gamma)).
+\]
+\[
+\mathcal{L}_{\mathrm{distill}}
+=
+\mathrm{BCEWithLogits}
+\left(
+\frac{m_\theta}{\tau_\pi},
+\sigma\!\left(\frac{m_\phi}{\tau_r}\right)
+\right).
+\]
+
+\vspace{0.35em}
+\textbf{Key design choice:} the probe is not used only as a weight or filter; it directly specifies a soft target for the policy margin.
+\end{block}
+
+\begin{block}{Main Results}
+\begin{center}
+\tighttable{tables/main_results.tex}
+\end{center}
+
+\vspace{0.3em}
+\begin{center}
+\includegraphics[width=0.98\linewidth,height=9.5cm,keepaspectratio]{figures/main_results.pdf}
+\end{center}
+
+\begin{itemize}
+  \item DPO is best on in-domain UltraFeedback.
+  \item \method{} improves strongly over Base/SFT but does not beat DPO.
+  \item SimPO and \method{} outperform DPO on aggregate RewardBench.
+  \item All preference-tuned adapters reduce IFEval strict accuracy.
+\end{itemize}
+\end{block}
+
+\end{column}
+
+\separatorcolumn
+
+\begin{column}{\colwidth}
+
+\begin{block}{RewardBench Generalization: What Transfers?}
+Aggregate RewardBench hides large subset-level differences.
+The heatmap shows all filtered RewardBench subsets for Base/SFT, DPO, SimPO, and \method{}.
+This is the main evidence for interpreting \method{} as a \textbf{quality-signal transfer} method rather than a pure in-domain optimizer.
+
+\begin{center}
+\includegraphics[width=\linewidth,height=27.5cm,keepaspectratio]{figures/rewardbench_all_subsets.pdf}
+\end{center}
+
+\vspace{-0.25em}
+\begin{itemize}
+  \item \textbf{Where it improves:} \method{} wins or ties on math-prm, all MT-Bench buckets, llmbar-natural, donotanswer, and some HEP subsets. These categories reward broad semantic quality: correctness, helpfulness, coherent reasoning, and useful answer structure.
+  \item \textbf{Where it loses:} \method{} is weaker on adversarial, refusal-heavy, and strict instruction-format subsets. These require precise behavioral constraints rather than only recognizing a high-quality completed answer.
+  \item \textbf{Why this pattern makes sense:} the reward probe reads preference-relevant structure from frozen hidden states. Distillation transfers part of that representation-level response-quality judgment into policy likelihood margins, but it does not explicitly teach safety boundaries or exact formatting rules.
+  \item \textbf{Small-model trade-off:} with a 1.5B model and LoRA-only updates, improving one family of preference signals can plausibly consume capacity that previously supported another behavior domain.
+\end{itemize}
+\end{block}
+
+\end{column}
+
+\separatorcolumn
+
+\begin{column}{\colwidth}
+
+\begin{block}{Teacher--Policy Transfer Diagnostics}
+\begin{center}
+\tighttable{tables/rdpo_diagnostics.tex}
+\end{center}
+
+\begin{itemize}
+  \item Probe accuracy $>$ policy accuracy: fixed hidden states contain preference signal that the policy likelihood does not fully express.
+  \item Policy--probe margin correlation $=0.580$: distillation partially transfers the teacher's ranking pattern.
+  \item Remaining distillation loss: teacher signal is informative but not fully policy-correctable.
+\end{itemize}
+\end{block}
+
+\begin{block}{Instruction-Following Trade-Off}
+\begin{center}
+\tighttable{tables/ifeval.tex}
+\end{center}
+
+\begin{itemize}
+  \item Base/SFT remains strongest on IFEval.
+  \item Preference optimization improves pairwise ranking but can hurt instruction-format reliability.
+  \item For a 1.5B model with LoRA-only updates, gains in one behavior domain may come at the cost of another.
+\end{itemize}
+\end{block}
+
+\begin{alertblock}{Takeaways}
+\begin{itemize}
+  \item \method{} is \textbf{not} a universal replacement for DPO or SimPO.
+  \item Its main value is as a \textbf{diagnostic and generalization-oriented quality signal}.
+  \item RewardBench gains suggest transfer of semantic response-quality judgments.
+  \item IFEval degradation shows that this signal does not preserve every instruction-following constraint.
+  \item Small-model offline alignment should be evaluated with both in-domain preference accuracy and out-of-domain behavioral metrics.
+\end{itemize}
+\end{alertblock}
+
+\begin{block}{References}
+\footnotesize
+Rafailov et al. (2023), Direct Preference Optimization.
+Meng et al. (2024), SimPO.
+Cui et al. (2023), UltraFeedback.
+Lambert et al. (2024), RewardBench.
+Zhou et al. (2023), IFEval.
+Qwen Team (2024), Qwen2.5 Technical Report.
+\end{block}
+
+\end{column}
+
+\separatorcolumn
+
+\end{columns}
+\end{frame}
+\end{document}

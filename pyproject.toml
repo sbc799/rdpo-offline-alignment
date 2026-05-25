@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "offline-posttrain-pipeline"
+version = "0.1.0"
+description = "Colab A100 pipeline for offline preference optimization after SFT."
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+where = ["src"]

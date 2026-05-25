@@ -1,0 +1,14 @@
+\begin{tabular}{llll}
+\toprule
+Direction & Motivation & Empirical observation & Lesson for RDPO \\
+\midrule
+PARDPO & Prefix-level credit assignment & Did not reliably beat SimPO & Finer objective granularity alone was insufficient \\
+ReAlign & Hidden-state preference alignment & Hurt policy ranking in our runs & Representation losses can interfere with LM likelihood optimization \\
+PAIR-Lite / Pair-IQL & Offline RL reward/value/advantage decomposition & Reward heads learned signal, but policy gains were weak & Learned intermediates were brittle transfer paths \\
+SCPO & Handle reference/support conflict & Useful diagnostics, limited accuracy gain & Support mismatch matters but was not enough as a loss change \\
+BoundaryPO & Use harder negative examples & Static mining gave limited benefit & Training distribution matters, but hard-negative construction was costly \\
+EVA-PO & Use empirical scores as advantages & Weighted BC did not strongly move pairwise policy ranking & Sample weights were too indirect \\
+Probe weighting & Route pairs by reward-probe confidence & Probe was strong, but weighting barely changed policy accuracy & Teacher signal should target the policy margin directly \\
+RDPO & Distill reward-probe margins & Partially closes teacher--policy gap & Direct margin transfer is the cleanest mechanism found \\
+\bottomrule
+\end{tabular}

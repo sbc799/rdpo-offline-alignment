@@ -1,0 +1,533 @@
+\documentclass[10pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{placeins}
+\usepackage{subcaption}
+\usepackage{xcolor}
+
+\newcommand{\method}{RDPO}
+\newcommand{\maybeinput}[1]{%
+  \IfFileExists{#1}{\input{#1}}{%
+    \IfFileExists{report/#1}{\input{report/#1}}{\begin{center}\fbox{\texttt{Missing #1}}\end{center}}%
+  }%
+}
+\newcommand{\maybeincludegraphics}[2][]{%
+  \IfFileExists{#2}{\includegraphics[#1]{#2}}{%
+    \IfFileExists{report/#2}{\includegraphics[#1]{report/#2}}{\begin{center}\fbox{\texttt{Missing #2}}\end{center}}%
+  }%
+}
+
+\title{\textbf{Reward-Distilled Preference Optimization for Offline Alignment of Small Language Models}}
+\author{Anonymous Author(s)}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Preference optimization methods such as DPO and SimPO directly optimize pairwise preferences by increasing the likelihood margin between preferred and dispreferred responses.
+In small language models, however, we observe a persistent gap between lightweight reward-probe discrimination and policy likelihood ranking: a frozen-backbone reward probe can distinguish preferred responses substantially better than the policy likelihood used for evaluation, yet naively using the probe as a reward or sample weight does not reliably improve the policy.
+This report studies \method{} (Reward-Distilled Preference Optimization), a two-stage offline preference optimization method that first trains a lightweight reward probe from fixed pairwise data and then distills the probe's pairwise margin into the policy likelihood margin.
+We evaluate Qwen2.5-1.5B-Instruct on UltraFeedback, RewardBench, and IFEval, comparing the base instruction-tuned checkpoint, DPO, SimPO, and \method{}.
+On the current full-data run, DPO obtains the best in-domain UltraFeedback preference accuracy (0.715), while \method{} reaches 0.694 and improves over Base/SFT by 9.25 percentage points.
+On RewardBench, SimPO and \method{} are stronger than DPO (0.698 and 0.693 versus 0.635), suggesting that the best in-domain likelihood objective is not necessarily the best out-of-domain scorer.
+\method{} is especially competitive at the subset level: it is best or tied for best on nine RewardBench subsets, including math-prm, all three MT-Bench difficulty buckets, donotanswer, and llmbar-natural.
+However, \method{} does not outperform DPO on in-domain UltraFeedback and does not surpass SimPO on aggregate RewardBench.
+It also produces the largest IFEval degradation among the preference-optimized adapters in the current setting.
+The experiments provide a compact case study of what transfers from reward-style supervision to policy-style preference optimization, where it fails, and which diagnostics are necessary for interpreting small-model offline alignment.
+\end{abstract}
+
+\section{Introduction}
+Offline preference optimization is a practical route for aligning language models when online reinforcement learning is expensive or unavailable.
+Given a fixed dataset of prompts paired with preferred and rejected responses, methods such as Direct Preference Optimization (DPO) and SimPO train a policy to assign higher likelihood to the preferred response.
+This formulation is simple and effective, but it also compresses all preference information into a relative likelihood objective.
+
+Our experiments began from a recurring empirical observation.
+When a small reward head is trained on top of frozen hidden states, it can classify chosen versus rejected responses better than the language-model policy can rank them by average log probability.
+This suggests that the base model's representation contains preference-relevant information that is not fully expressed in the policy's likelihood margin.
+At the same time, direct attempts to use this signal through auxiliary reward/value learning or sample weighting did not consistently improve the policy.
+
+We therefore study \method{}, a reward-distillation approach for offline preference optimization.
+The method is intentionally conservative: it does not generate new responses, query external judges, or train a full reward model for online reinforcement learning.
+Instead, it uses a lightweight reward probe as a teacher and distills its pairwise margin into the policy's log-probability margin.
+The central question is:
+\begin{quote}
+Can a reward probe that is better at pairwise discrimination be used to improve the policy likelihood ranking used by DPO-style evaluation?
+\end{quote}
+
+This report is structured as a paper-style empirical study rather than a pure state-of-the-art claim.
+We include both successful and negative results because the project is primarily about understanding the transfer bottleneck between representation-level reward discrimination and likelihood-level policy improvement.
+Because the current study does not include full ablations or multiple seeds, we focus on mechanism-level evidence and diagnostic value rather than statistical superiority claims.
+
+\paragraph{Contributions.}
+\begin{itemize}
+    \item We identify a measurable teacher--policy gap in small-model offline preference optimization: a frozen-backbone reward probe reaches 0.727 pair accuracy, while the base policy reaches 0.602 and the final \method{} policy reaches 0.694.
+    \item We propose \method{}, a lightweight margin-distillation objective that transfers frozen-representation reward-probe confidence into policy likelihood margins.
+    \item We evaluate the transfer across in-domain UltraFeedback accuracy, RewardBench generalization, and IFEval instruction following, showing that \method{} is not the best in-domain optimizer but is best or tied for best on nine RewardBench subsets.
+    \item We provide diagnostics showing that reward-probe discrimination alone is insufficient unless teacher margins correlate with policy-correctable errors.
+\end{itemize}
+
+\section{Related Work}
+\paragraph{Preference optimization.}
+DPO optimizes a policy directly from pairwise preferences by deriving a closed-form objective from a KL-regularized reward maximization problem~\cite{dpo}.
+SimPO removes the explicit reference model and uses a length-normalized likelihood margin with a target margin~\cite{simpo}.
+Other direct preference objectives, including IPO, KTO, and ORPO, similarly avoid online rollouts by replacing explicit reinforcement learning with supervised or preference-shaped objectives over fixed feedback data~\cite{ipo,kto,orpo}.
+These methods primarily differ in how they translate hard pairwise labels into policy likelihood updates.
+\method{} keeps this offline direct-optimization setting but adds a soft teacher signal from a frozen-representation reward probe.
+
+\paragraph{Reward modeling and reward benchmarks.}
+Reward models and reward heads are commonly used to score candidate responses.
+RewardBench evaluates whether a scoring rule ranks preferred responses above rejected responses across diverse subsets.
+In this project, the reward probe is not used as the final deployed scorer; rather, it is used as a teacher signal for the policy.
+This distinguishes \method{} from reward-model reranking: the final object being evaluated is still the language-model policy likelihood, not the reward head.
+
+\paragraph{Distillation and reweighting.}
+The closest high-level family is teacher--student distillation, but standard language-model distillation usually matches token distributions or generated outputs.
+\method{} instead distills a pairwise preference margin.
+It is also different from reward-weighted DPO-style training: reward weighting changes how much a pair contributes to the loss, whereas \method{} changes the target that the policy margin is asked to express.
+
+\paragraph{Offline reinforcement learning perspective.}
+Many offline RL methods can be interpreted as policy improvement under fixed data support.
+However, directly importing reward and value learning into language-model preference optimization can be brittle: if the learned reward/value signal is weak, the policy update inherits that weakness.
+\method{} takes a lighter approach by distilling pairwise reward margins without introducing a value function or online rollouts.
+
+\section{Problem Setup}
+We consider a fixed pairwise preference dataset
+\[
+\mathcal{D} = \{(x_i, y_i^+, y_i^-)\}_{i=1}^N,
+\]
+where $x_i$ is a prompt, $y_i^+$ is the preferred response, and $y_i^-$ is the rejected response.
+For a policy $\pi_\theta$, we define the length-normalized log-probability score
+\[
+s_\theta(x,y) = \frac{1}{|y|}\log \pi_\theta(y \mid x),
+\]
+and the policy margin
+\[
+m_\theta(x,y^+,y^-) = s_\theta(x,y^+) - s_\theta(x,y^-).
+\]
+The usual in-domain preference accuracy is
+\[
+\mathbb{E}_{(x,y^+,y^-)\sim\mathcal{D}_{\mathrm{eval}}}
+\left[\mathbf{1}\{m_\theta(x,y^+,y^-) > 0\}\right].
+\]
+
+\section{Method}
+\subsection{Baseline Preference Objectives: DPO and SimPO}
+Before introducing \method{}, we briefly state the two direct preference objectives used as the main policy baselines.
+Both methods start from the same pairwise preference assumption: for a prompt $x$, the preferred response $y^+$ should receive a higher policy-implied score than the rejected response $y^-$.
+They differ in how that score is defined.
+
+\paragraph{Direct Preference Optimization.}
+DPO derives a direct pairwise objective from KL-regularized reward maximization and a Bradley--Terry preference model~\cite{dpo}.
+With a frozen reference policy $\pi_{\mathrm{ref}}$, it optimizes the policy's chosen--rejected log-ratio relative to the same log-ratio under the reference:
+\[
+\mathcal{L}_{\mathrm{DPO}}
+=
+-\log\sigma\!\left(
+\beta
+\left[
+\log\frac{\pi_\theta(y^+\mid x)}{\pi_{\mathrm{ref}}(y^+\mid x)}
+-
+\log\frac{\pi_\theta(y^-\mid x)}{\pi_{\mathrm{ref}}(y^-\mid x)}
+\right]
+\right).
+\]
+In our implementation, DPO uses total response log probabilities for these ratios, while SimPO and \method{} use length-normalized average log probabilities.
+This makes DPO a strong in-domain optimizer, but its margin is reference-normalized and should not be compared numerically with reference-free average-log-probability margins.
+
+\paragraph{Simple Preference Optimization.}
+SimPO removes the explicit reference model and directly optimizes a length-normalized policy margin~\cite{simpo}.
+Using the score $s_\theta(x,y)$ and margin $m_\theta(x,y^+,y^-)$ defined in the problem setup, this can be written compactly as
+\[
+\mathcal{L}_{\mathrm{SimPO}}
+=
+-\log\sigma\left(\beta m_\theta-\gamma\right),
+\]
+where $\gamma$ is the target logit offset implemented as \texttt{simpo\_gamma\_beta\_ratio}, and $\beta$ is an inverse-temperature parameter.
+Equivalently, this corresponds to a margin target of $\gamma/\beta$.
+Expanding $m_\theta$ gives the actual likelihood quantities used in the implementation:
+\[
+\mathcal{L}_{\mathrm{SimPO}}
+=
+-\log\sigma\left(
+\beta
+\left[
+\frac{1}{|y^+|}\log\pi_\theta(y^+\mid x)
+-
+\frac{1}{|y^-|}\log\pi_\theta(y^-\mid x)
+\right]
+-\gamma
+\right).
+\]
+The length normalization is important because preference data often contains large response-length variation; using average log probability reduces the tendency to treat longer or shorter responses as better only because of sequence length.
+Compared with DPO, SimPO is reference-free and simpler to run, but it also relies entirely on the hard pairwise label and does not use any softer estimate of how confidently $y^+$ should outrank $y^-$.
+
+\paragraph{Connection to \method{}.}
+\method{} starts from the SimPO-style margin because this is the same reference-free quantity used by our UltraFeedback policy evaluation.
+The difference is that \method{} does not ask the hard label alone to determine the desired policy margin.
+Instead, it trains a reward probe to estimate a soft pairwise margin from frozen hidden states and then distills that margin into $m_\theta$.
+Thus DPO, SimPO, and \method{} form a progression:
+DPO uses a reference-normalized likelihood ratio, SimPO uses a direct reference-free likelihood margin, and \method{} augments that margin with a representation-level teacher signal.
+
+\subsection{Reward Probe}
+The first stage trains a lightweight reward probe on frozen backbone hidden states.
+Given hidden representations from the base model, a small head $r_\phi(x,y)$ predicts a scalar response score.
+Unless otherwise stated, the probe pools final-layer response-token hidden states with masked mean pooling and feeds the pooled representation into a two-layer MLP head with hidden size 512, dropout 0.1, and GELU activation.
+The probe is trained with the pairwise logistic loss
+\[
+\mathcal{L}_{\mathrm{probe}}
+= -\log \sigma\left(r_\phi(x,y^+) - r_\phi(x,y^-)\right).
+\]
+The probe has far fewer trainable parameters than the LoRA policy adapter, but it solves an easier problem: pairwise discrimination from fixed representations rather than changing the generative policy.
+
+\subsection{Reward-Distilled Preference Optimization}
+After training, the reward probe is frozen.
+For each preference pair, we compute a teacher margin
+\[
+m_\phi(x,y^+,y^-) = r_\phi(x,y^+) - r_\phi(x,y^-).
+\]
+\method{} combines a SimPO-style preference objective with a distillation objective that aligns the policy margin with the reward-probe margin.
+The preference term is exactly the same reference-free, length-normalized margin form used by SimPO:
+\[
+\mathcal{L}_{\mathrm{pref}}
+= -\log \sigma\left(\beta m_\theta - \gamma\right),
+\]
+where $\beta$ is the inverse temperature and $\gamma$ is the same SimPO-style target logit offset.
+Expanded in terms of policy likelihoods,
+\[
+\mathcal{L}_{\mathrm{pref}}
+=
+-\log\sigma\left(
+\beta
+\left[
+\frac{1}{|y^+|}\log\pi_\theta(y^+\mid x)
+-
+\frac{1}{|y^-|}\log\pi_\theta(y^-\mid x)
+\right]
+-\gamma
+\right).
+\]
+The distillation target is the teacher probability
+\[
+p_\phi = \sigma\left(\frac{m_\phi}{\tau_r}\right),
+\]
+where $m_\phi=r_\phi(x,y^+)-r_\phi(x,y^-)$ is the reward-probe margin.
+The policy logit used for distillation is the same policy margin, scaled by $\tau_\pi$:
+\[
+\frac{m_\theta}{\tau_\pi}
+=
+\frac{1}{\tau_\pi}
+\left[
+\frac{1}{|y^+|}\log\pi_\theta(y^+\mid x)
+-
+\frac{1}{|y^-|}\log\pi_\theta(y^-\mid x)
+\right].
+\]
+The distillation loss is
+\[
+\mathcal{L}_{\mathrm{distill}}
+= \mathrm{BCEWithLogits}\left(\frac{m_\theta}{\tau_\pi}, p_\phi\right).
+\]
+Here BCE denotes binary cross entropy: the policy margin logit is trained to match the reward probe's soft probability that $y^+$ should outrank $y^-$.
+The final loss is
+\[
+\mathcal{L}_{\mathrm{RDPO}}
+= \mathcal{L}_{\mathrm{pref}} + \lambda \mathcal{L}_{\mathrm{distill}}.
+\]
+This objective is still purely offline: it uses only the fixed pairwise dataset and a teacher trained from the same offline data.
+
+\paragraph{Why this is not just sample weighting.}
+A simple way to use the reward probe is to assign higher weights to pairs with larger probe margins.
+We found this route less compelling because it does not directly specify what the policy margin should become.
+\method{} instead treats the teacher margin as a soft target:
+the probe controls the desired probability that $y^+$ should outrank $y^-$, and the policy is trained to express that probability through its own likelihood margin.
+This makes the reward signal act on the same quantity used in UltraFeedback evaluation, namely $m_\theta$.
+
+\paragraph{Calibration caveat.}
+The probe margin is not guaranteed to be a calibrated probability.
+We therefore treat $p_\phi=\sigma(m_\phi/\tau_r)$ as a temperature-controlled soft target rather than as a ground-truth preference probability.
+The present report does not include full calibration analysis such as expected calibration error (ECE), Brier score, or validation-tuned temperatures; we return to this limitation in Section~\ref{sec:limitations}.
+
+\subsection{Diagnostics}
+Because the reward probe and policy operate in different spaces, final accuracy alone is insufficient.
+We track:
+\begin{itemize}
+    \item reward-probe pair accuracy, measuring teacher quality;
+    \item policy--probe margin correlation, measuring whether teacher margins transfer into policy margins;
+    \item distillation loss, measuring how much teacher signal remains unmatched;
+    \item RewardBench subset accuracy, measuring out-of-domain behavior;
+    \item IFEval strict and loose accuracies, measuring instruction-following degradation or improvement.
+\end{itemize}
+
+\section{Experimental Setup}
+\paragraph{Model.}
+All primary experiments use Qwen2.5-1.5B-Instruct with LoRA adapters~\cite{qwen25}.
+The base model is kept fixed except for trainable LoRA parameters in policy optimization runs.
+We refer to the unmodified instruction-tuned checkpoint as Base/SFT in the results; it is not an additional SFT run performed in this project.
+
+\paragraph{Data.}
+Preference training uses UltraFeedback Binarized pairwise data~\cite{ultrafeedback,ultrafeedback_binarized}.
+We use the \texttt{train\_prefs} split for policy and reward-probe training and the \texttt{test\_prefs} split for in-domain validation.
+The final full-data experiments contain 61,966 training pairs and evaluate on 2,000 held-out UltraFeedback preference pairs.
+UltraFeedback accuracy measures whether the model assigns higher average log probability to the dataset's chosen response than to its rejected response.
+RewardBench is used only as an out-of-domain pairwise scoring benchmark: we evaluate 2,985 filtered pairs with the same average-log-probability scorer.
+IFEval is used only as a generation-based instruction-following benchmark, evaluating 541 prompts under the lm-eval chat-template setting.
+
+\paragraph{Baselines.}
+We compare:
+\begin{itemize}
+    \item \textbf{Base/SFT}: the unmodified instruction-tuned model;
+    \item \textbf{DPO}: reference-based direct preference optimization;
+    \item \textbf{SimPO}: reference-free preference optimization with length-normalized likelihood margin;
+    \item \textbf{\method{}}: reward-probe margin distillation into the policy margin.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{Experimental setup for the main Qwen2.5-1.5B-Instruct runs.}
+\label{tab:experimental-setup}
+\small
+\maybeinput{tables/experimental_setup.tex}
+\end{table}
+\FloatBarrier
+
+\section{Results}
+\subsection{Main Results}
+Table~\ref{tab:main-results} reports UltraFeedback preference accuracy, RewardBench accuracy, IFEval strict metrics, and training runtime.
+Figure~\ref{fig:main-results} visualizes the main comparison.
+The central result is mixed rather than a simple win for one objective.
+On UltraFeedback, all policy-optimization methods substantially improve over the Base/SFT policy: Base/SFT achieves 0.602 preference accuracy, while DPO reaches 0.715, SimPO reaches 0.686, and \method{} reaches 0.694.
+Thus DPO is the strongest in-domain method in this run, with an 11.35 point gain over Base/SFT; \method{} is second among policy methods, with a 9.25 point gain over Base/SFT and a 0.8 point gain over SimPO.
+The reward probe itself reaches 0.727 pair accuracy, but this number is not directly comparable to policy accuracy because the probe is a reranker over completed responses rather than a generative policy.
+
+The out-of-domain picture is different.
+On RewardBench, SimPO obtains 0.698 and \method{} obtains 0.693, both above Base/SFT (0.657) and DPO (0.635).
+This reversal is important: DPO is best on the UltraFeedback held-out split, but it does not transfer as well to RewardBench under average-log-probability scoring.
+IFEval shows a third pattern: Base/SFT is strongest on instruction-following, with prompt-level strict accuracy 0.409 and instruction-level strict accuracy 0.507.
+All preference-optimized adapters reduce IFEval strict accuracy, with \method{} lowest among the three policy methods in this run (0.290 prompt strict and 0.403 instruction strict).
+
+\begin{table}[t]
+\centering
+\caption{Main results. UF denotes UltraFeedback held-out pairwise preference evaluation. IFEval-P and IFEval-I are prompt-level and instruction-level strict accuracies. DPO margin is reference-normalized and should not be compared numerically with the average-log-probability margins from Base/SFT, SimPO, and \method{}.}
+\label{tab:main-results}
+\small
+\maybeinput{tables/main_results.tex}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\maybeincludegraphics[width=0.92\linewidth]{figures/main_results.pdf}
+\caption{Main evaluation metrics across methods.}
+\label{fig:main-results}
+\end{figure}
+
+\subsection{In-Domain Preference Optimization}
+UltraFeedback pairwise accuracy directly measures whether a model assigns higher average log probability to the chosen response.
+Figure~\ref{fig:uf} separates accuracy and margin.
+This distinction matters because different objectives use margins on different numerical scales; DPO's reference-normalized margin is not directly comparable to SimPO or \method{} margins.
+The accuracy comparison is therefore more reliable than the raw margin comparison across objectives.
+Within reference-free average-log-probability objectives, \method{} increases the held-out margin from Base/SFT's 0.226 to 0.469, while SimPO reaches 0.400.
+This is evidence that reward-margin distillation does move the likelihood boundary in the intended direction.
+However, the improvement is not enough to surpass DPO's in-domain accuracy.
+We therefore interpret \method{} as a complementary objective rather than a replacement for DPO on this dataset.
+
+\begin{figure}[t]
+\centering
+\maybeincludegraphics[width=0.58\linewidth]{figures/ultrafeedback_accuracy.pdf}
+\caption{UltraFeedback in-domain pairwise accuracy. We omit a cross-method margin plot because DPO's reference-normalized margin is on a different numerical scale from the average-log-probability margins used by Base/SFT, SimPO, and \method{}.}
+\label{fig:uf}
+\end{figure}
+
+\subsection{RewardBench Generalization}
+RewardBench evaluates whether a model scoring rule ranks preferred responses above rejected responses across diverse categories.
+Figure~\ref{fig:rewardbench-subsets} shows that aggregate accuracy can hide large subset-level differences.
+This is important for interpreting \method{}: a method may match or slightly improve aggregate RewardBench while changing the tradeoff between math, instruction-following, refusal, and adversarial subsets.
+The aggregate scores show that SimPO and \method{} generalize better than DPO on this benchmark: SimPO scores 0.698, \method{} scores 0.693, Base/SFT scores 0.657, and DPO scores 0.635.
+The subset heatmap should be read as the main diagnostic rather than a decorative figure, because this is where \method{} has its clearest strength.
+\method{} is best or tied for best on nine RewardBench subsets, summarized in Table~\ref{tab:rdpo-rb-wins}.
+The table is computed over the full filtered RewardBench subset list, while Figure~\ref{fig:rewardbench-delta} shows where \method{} wins or loses against the strongest non-\method{} baseline.
+The strongest pattern is that \method{} improves broad response-quality categories: it is best on math-prm (0.611 versus SimPO's 0.535, Base/SFT's 0.398, and DPO's 0.280), best on all three MT-Bench buckets, and also leads on donotanswer and llmbar-natural.
+It ties for first on alpacaeval-easy, hep-go, and hep-python.
+These wins suggest that reward-probe distillation transfers semantic judgments such as correctness, helpfulness, and coherent answer quality.
+The losses are also structured: \method{} is weaker on adversarial LLMBar, refusal-oriented, and strict instruction-format subsets.
+This matches the method's design: RDPO distills a probe trained on chosen/rejected response quality, but it does not explicitly impose safety refusal calibration, adversarial robustness, or formatting constraints.
+For a 1.5B LoRA-tuned model, this kind of capability trade-off is plausible and makes RewardBench more informative than a single UltraFeedback number.
+
+\begin{table}[!htbp]
+\centering
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{0.95}
+\caption{RewardBench subsets where \method{} is best or tied for best.}
+\label{tab:rdpo-rb-wins}
+\scriptsize
+\maybeinput{tables/rdpo_rewardbench_wins.tex}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\maybeincludegraphics[width=0.95\linewidth]{figures/rewardbench_all_subsets.pdf}
+\caption{RewardBench accuracy on all filtered subsets for Base/SFT, DPO, SimPO, and \method{}.}
+\label{fig:rewardbench-subsets}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\maybeincludegraphics[width=0.82\linewidth]{figures/rewardbench_rdpo_delta.pdf}
+\caption{\method{} accuracy minus the best non-\method{} baseline on each RewardBench subset. Positive values indicate \method{} wins; negative values indicate where another baseline is stronger.}
+\label{fig:rewardbench-delta}
+\end{figure}
+
+\FloatBarrier
+
+\subsection{Instruction Following}
+IFEval is generation-based and therefore tests a different behavior from pairwise log-probability ranking.
+Table~\ref{tab:ifeval} reports strict and loose prompt/instruction accuracies.
+Here the preference-trained adapters all underperform Base/SFT.
+Relative to Base/SFT's 0.409 prompt-level strict accuracy, DPO drops to 0.338, SimPO to 0.331, and \method{} to 0.290.
+Instruction-level strict accuracy follows the same trend: Base/SFT obtains 0.507, DPO 0.450, SimPO 0.440, and \method{} 0.403.
+This suggests that preference tuning improves pairwise ranking at the cost of generation-format reliability.
+We interpret this as both a failure mode of \method{} and a small-model capacity trade-off: with a 1.5B LoRA-tuned model, optimizing response-ranking margins can consume capacity that otherwise supports precise instruction compliance.
+
+\begin{table}[t]
+\centering
+\caption{IFEval instruction-following results.}
+\label{tab:ifeval}
+\small
+\maybeinput{tables/ifeval.tex}
+\end{table}
+
+\subsection{Cross-Benchmark Insight: What Does \method{} Transfer?}
+Taken together, UltraFeedback, RewardBench, and IFEval suggest that \method{} transfers a narrower signal than generic preference accuracy: \emph{representation-level response-quality judgment}.
+DPO remains best on the in-domain UltraFeedback split, but \method{} is strongest or tied on RewardBench subsets that depend on global answer quality, reasoning, and helpfulness.
+At the same time, \method{} is weaker on adversarial, refusal-heavy, and instruction-following evaluations.
+The central lesson is that reward-probe distillation is best understood as a \emph{generalization-oriented quality signal}, not as a complete alignment objective.
+
+\section{Analysis}
+\subsection{Teacher--Policy Gap}
+The reward probe is consistently easier to train than the policy adapter because it only needs to classify fixed hidden-state representations.
+The policy, in contrast, must change token likelihoods across long responses without destroying general instruction-following behavior.
+Table~\ref{tab:rdpo-diagnostics} reports the key \method{} diagnostics.
+The final reward probe reaches 0.727 pair accuracy on the UltraFeedback evaluation split, while the \method{} policy reaches 0.694.
+The 3.3 point gap is smaller than the original probe--policy gap relative to Base/SFT, but it remains substantial.
+The policy--probe margin correlation is 0.580, which confirms that the distillation term is not ignored: the policy margin partially tracks the teacher margin.
+At the same time, the remaining distillation loss of 0.617 indicates incomplete transfer.
+This is the main empirical bottleneck of the method: the teacher is informative, but only part of its signal becomes policy likelihood ranking.
+
+\begin{table}[t]
+\centering
+\caption{\method{} diagnostics on the UltraFeedback evaluation split.}
+\label{tab:rdpo-diagnostics}
+\small
+\maybeinput{tables/rdpo_diagnostics.tex}
+\end{table}
+
+\subsection{Why Not Use the Reward Probe Directly?}
+The reward probe's accuracy is not directly comparable to policy preference accuracy.
+The probe is a reranker trained to score two completed responses, while the policy metric asks whether a generative model assigns higher likelihood to the preferred response.
+Reporting only the probe's 0.727 pair accuracy would evaluate a classifier rather than an aligned language-model policy.
+\method{} should therefore be judged by policy accuracy, together with diagnostics showing how much of the teacher signal transfers into $m_\theta$.
+
+\subsection{Efficiency}
+Table~\ref{tab:main-results} reports training runtime.
+The reward probe is much faster than policy optimization because the backbone is frozen and only a small head is trained.
+\method{} adds a probe-labeling stage and an extra distillation term, so its wall-clock cost is closer to policy optimization methods than to the probe alone.
+In the current run, reward-probe training takes 1566 seconds, while SimPO and \method{} each take roughly 5860 seconds.
+DPO is slower at 7319 seconds.
+Thus, the \method{} policy stage is faster than DPO and similar to SimPO, but the full pipeline becomes comparable to DPO after adding probe training.
+The probe is therefore cheap enough to use as a diagnostic and teacher, but not sufficient by itself as an aligned policy.
+
+\FloatBarrier
+
+\section{Limitations}
+\label{sec:limitations}
+This study has several limitations.
+First, the main experiments use a single small instruction-tuned model; results may differ for larger models or different base checkpoints.
+Second, the reward probe is trained on the same preference distribution as the policy, so it may inherit dataset biases.
+Third, pairwise log-probability accuracy does not necessarily imply better generation quality.
+Fourth, the IFEval results show that preference optimization can affect instruction-following behavior in ways that are not captured by UltraFeedback accuracy.
+Fifth, the current report uses a single main seed and does not include confidence intervals or bootstrap significance tests.
+Finally, hyperparameters such as learning rate, distillation weight, LoRA rank, and sequence length materially affect the results.
+
+\paragraph{Missing ablations.}
+The strongest version of this study would include ablations over $\lambda$, $\tau_r$, $\tau_\pi$, probe architecture, hard-sign teacher targets, random or shuffled teacher margins, and distillation-only training.
+Those experiments are not included here.
+As a result, the present evidence supports \method{} as a plausible and diagnosable transfer mechanism, but not yet as a fully optimized or statistically robust replacement for DPO/SimPO.
+
+\paragraph{Teacher calibration.}
+The reward-probe margin is used as a soft target after a sigmoid temperature transformation, but the margin itself is not proven to be calibrated.
+Future work should include calibration curves, ECE or Brier score, and confidence-bucket analysis to determine whether high teacher confidence actually predicts policy-correctable examples.
+
+\section{Conclusion}
+This report studies reward-probe distillation as a way to transfer representation-level preference discrimination into policy-level likelihood ranking.
+The experiments show that a lightweight reward probe can contain stronger pairwise signal than the policy, but transferring that signal is nontrivial.
+\method{} provides a direct and interpretable mechanism for this transfer through margin distillation.
+While DPO remains the strongest method on the in-domain UltraFeedback held-out metric, \method{} shows a complementary strength on RewardBench: it is best or tied for best on nine subsets, including math-prm and all three MT-Bench difficulty levels.
+This supports the central interpretation of the project: reward-probe distillation may be more valuable as a generalization-oriented alignment signal than as a pure in-domain UltraFeedback optimizer.
+At the same time, the IFEval degradation shows that this generalization is not uniform: improving pairwise preference ranking and RewardBench subset performance can still damage instruction-format reliability.
+The main unresolved question is not whether reward probes contain useful preference information, but when that information is policy-correctable without damaging generation behavior.
+The broader lesson is that small-model offline alignment should be evaluated with both in-domain preference accuracy and out-of-domain behavioral metrics, and that negative results are essential for understanding which auxiliary signals actually improve the policy.
+
+\appendix
+\section*{Appendix A: Research Iteration Behind \method{}}
+\label{app:research-iteration}
+The final objective came from a sequence of design probes around one question: if a small model already contains some preference information in its representations, how can that information be transferred into the policy likelihood margin? We first tested whether sequence-level preference learning was too coarse by assigning credit at smaller response prefixes; this produced richer diagnostics but did not consistently beat the simple reference-free baseline, suggesting that granularity was not the central bottleneck. We then tried auxiliary internal objectives and offline-RL-style reward/value decompositions, which showed that small heads can often distinguish chosen from rejected responses even when the generative policy does not improve. Finally, we tried changing the example distribution through support-conflict diagnostics, harder negatives, empirical scores, and probe-derived weights. These variants identified useful or difficult examples, but they mostly changed how much each pair mattered rather than what policy margin should be learned. \method{} is the result of this iteration: instead of using the probe as a scorer, filter, value estimate, or sample weight, it directly distills the reward-probe margin into the chosen--rejected policy likelihood margin.
+
+\begin{thebibliography}{99}
+\bibitem{dpo}
+Rafailov, R., Sharma, A., Mitchell, E., Ermon, S., Manning, C. D., and Finn, C.
+Direct Preference Optimization: Your Language Model is Secretly a Reward Model.
+NeurIPS, 2023.
+
+\bibitem{simpo}
+Meng, Y. et al.
+SimPO: Simple Preference Optimization with a Reference-Free Reward.
+arXiv preprint, 2024.
+
+\bibitem{ipo}
+Gheshlaghi Azar, M., Daniel Guo, Z., Piot, B., Munos, R., Rowland, M., Valko, M., and Calandriello, D.
+A General Theoretical Paradigm to Understand Learning from Human Preferences.
+AISTATS, 2024.
+
+\bibitem{kto}
+Ethayarajh, K., Xu, W., Muennighoff, N., Jurafsky, D., and Kiela, D.
+KTO: Model Alignment as Prospect Theoretic Optimization.
+arXiv preprint arXiv:2402.01306, 2024.
+
+\bibitem{orpo}
+Hong, J., Lee, N., and Thorne, J.
+ORPO: Monolithic Preference Optimization without Reference Model.
+arXiv preprint arXiv:2403.07691, 2024.
+
+\bibitem{qwen25}
+Qwen Team.
+Qwen2.5 Technical Report.
+arXiv preprint arXiv:2412.15115, 2024.
+
+\bibitem{ultrafeedback}
+Cui, G. et al.
+UltraFeedback: Boosting Language Models with High-quality Feedback.
+arXiv preprint, 2023.
+
+\bibitem{ultrafeedback_binarized}
+Hugging Face H4.
+UltraFeedback Binarized Dataset.
+\url{https://huggingface.co/datasets/HuggingFaceH4/ultrafeedback_binarized}, 2023.
+
+\bibitem{rewardbench}
+Lambert, N. et al.
+RewardBench: Evaluating Reward Models for Language Modeling.
+arXiv preprint, 2024.
+
+\bibitem{ifeval}
+Zhou, J. et al.
+Instruction-Following Evaluation for Large Language Models.
+arXiv preprint, 2023.
+\end{thebibliography}
+
+\end{document}

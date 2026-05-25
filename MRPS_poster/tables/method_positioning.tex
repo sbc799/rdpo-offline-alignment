@@ -1,0 +1,12 @@
+\begin{tabular}{llll}
+\toprule
+Method family & Uses hard pair label & Uses reward/probe margin & Updates policy \\
+\midrule
+DPO / SimPO & Yes & No & Yes \\
+Reward-model reranking & Yes & Yes, for scoring & No \\
+Reward-weighted preference loss & Yes & As sample weight & Yes \\
+Auxiliary reward/value learning & Yes & Learned online in training & Yes \\
+Token-level knowledge distillation & No, token teacher distribution & No & Yes \\
+RDPO & Yes & Yes, as soft pairwise target & Yes \\
+\bottomrule
+\end{tabular}

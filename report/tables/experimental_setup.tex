@@ -1,0 +1,40 @@
+\begin{tabular}{ll}
+\toprule
+Item & Setting \\
+\midrule
+project.seed & 42 \\
+model.name & Qwen2.5-1.5B-Instruct \\
+preference data & UltraFeedback Binarized; train\_prefs / test\_prefs \\
+train / eval pairs & 61,966 / 2,000 \\
+training.bf16 & true \\
+training.load\_in\_4bit & false \\
+training.gradient\_checkpointing & false \\
+training.max\_length / max\_prompt\_length & 1024 / 256 \\
+training.num\_train\_epochs & 1 \\
+training.per\_device\_train\_batch\_size & 4 \\
+training.per\_device\_eval\_batch\_size & 8 \\
+training.gradient\_accumulation\_steps & 32 \\
+effective train batch size & 128 \\
+training.learning\_rate & $1.0\times 10^{-5}$ \\
+training.warmup\_ratio & 0.1 \\
+training.lr\_scheduler\_type & cosine \\
+training.optim & adamw\_torch \\
+training.logging\_steps / eval\_steps / save\_steps & 10 / 250 / 250 \\
+training.save\_total\_limit & 2 \\
+training.eval\_pref\_batches & 250 \\
+lora.r / alpha / dropout & 8 / 16 / 0.05 \\
+lora.target\_modules & q, k, v, o, gate, up, down projections \\
+loss.dpo\_beta & 0.01 \\
+loss.simpo\_beta & 2.5 \\
+loss.simpo\_gamma\_beta\_ratio & 0.1 \\
+loss.rdpo\_lambda & 3.0 \\
+loss.rdpo\_reward\_temperature & 0.2 \\
+loss.rdpo\_policy\_temperature & 0.3 \\
+reward\_probe\_head.type & MLP \\
+reward\_probe\_head.hidden\_size / dropout / activation & 512 / 0.1 / GELU \\
+probe head learning rate & $1.0\times 10^{-4}$ \\
+preference eval metric & avg-logprob chosen-vs-rejected accuracy \\
+RewardBench eval & filtered split; 2,985 pairs; batch 4; avg-logprob scoring \\
+IFEval eval & lm-eval IFEval; 541 prompts; batch auto; chat template \\
+\bottomrule
+\end{tabular}
