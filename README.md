@@ -32,6 +32,20 @@ caches, and evaluation outputs are intentionally ignored by git. Upload final
 adapters and reward-probe weights to Hugging Face rather than committing them to
 GitHub.
 
+## Model Weights
+
+Trained LoRA adapters and the RDPO reward-probe head are hosted on Hugging Face:
+
+[Hugging Face model repository](https://huggingface.co/sbc799/qwen2.5-1.5b-ultrafeedback-rdpo-adapters)
+
+The Hugging Face repository contains:
+
+- `dpo/final`: DPO LoRA adapter
+- `simpo/final`: SimPO LoRA adapter
+- `rdpo/final`: RDPO LoRA adapter
+- `reward_probe/final`: reward-probe head used by RDPO
+- `experiment.yaml`: training configuration
+
 ## Setup
 
 ```bash
